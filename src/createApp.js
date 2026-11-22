@@ -1,16 +1,17 @@
 // ---------------------------------------------------------------
 // Builds the Express app from its parts. app.js passes the real
 // AWS-backed parts; the tests pass fakes.
-// Order: log -> CORS -> JSON body (10 kB) -> login check -> routes -> 404 -> errors
+// Order: log -> security headers -> CORS -> rate limit -> JSON body (10 kB) -> login check -> routes -> 404 -> errors
 // ---------------------------------------------------------------
 const express = require('express');
 const cors = require('cors');
 const { requireUser } = require('./auth');
 const { createGoalsController, sendError } = require('./goalsController');
 const { DependencyError } = require('./krClient');
+const { securityHeaders, rateLimit } = require('./protect');
 
 // Express 5 passes rejected promises from async handlers to the error handler
-function createApp({ repo, kr, events, verify, now, allowedOrigins = [] }) {
+function createApp({ repo, kr, events, verify, now, allowedOrigins = [], rateLimitMax }) {
     const app = express();
     app.disable('x-powered-by');
 
@@ -26,7 +27,9 @@ function createApp({ repo, kr, events, verify, now, allowedOrigins = [] }) {
         next();
     });
 
-    app.use(cors({ origin: allowedOrigins }));
+    app.use(securityHeaders);                            // on every answer, errors too
+    app.use(cors({ origin: allowedOrigins }));           // answers the browser's OPTIONS preflight itself
+    app.use(rateLimit({ max: rateLimitMax, service: 'goals' }));   // 429 after the limit (per IP, 60 s)
 
     // Bodies must be JSON: anything else on POST/PATCH is 415
     app.use((req, res, next) => {
